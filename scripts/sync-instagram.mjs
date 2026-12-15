@@ -11,7 +11,31 @@
  */
 
 import fs from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+
+// Load local .env file if present (for local testing; GitHub Actions uses Secrets)
+function loadLocalEnv() {
+  const envPath = path.join(process.cwd(), ".env");
+  if (!existsSync(envPath)) return;
+  const content = readFileSync(envPath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let val = line.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (key && !process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadLocalEnv();
 
 const ACCESS_TOKEN = (process.env.INSTAGRAM_ACCESS_TOKEN || "").trim();
 const USER_ID = (process.env.INSTAGRAM_USER_ID || "").trim();
@@ -22,15 +46,65 @@ const ASSETS_DIR = path.join(ROOT_DIR, "assets", "instagram");
 const OUTPUT_JSON = path.join(ROOT_DIR, "instagram-posts.json");
 
 if (!ACCESS_TOKEN) {
-  console.error("Missing INSTAGRAM_ACCESS_TOKEN environment variable.");
+  console.error("Missing INSTAGRAM_ACCESS_TOKEN environment variable (or .env entry).");
   process.exit(1);
 }
 
-function buildApiUrl() {
+async function resolveInstagramUserIdFromFacebookToken() {
+  // 1. Unified Login / Business Integration System User (preferred)
+  const assignedUrl = new URL("https://graph.facebook.com/v21.0/me/assigned_instagram_accounts");
+  assignedUrl.searchParams.set("fields", "id,username");
+  assignedUrl.searchParams.set("access_token", ACCESS_TOKEN);
+
+  const assignedRes = await fetch(assignedUrl);
+  const assignedPayload = await assignedRes.json();
+
+  if (assignedRes.ok && Array.isArray(assignedPayload.data) && assignedPayload.data.length > 0) {
+    const ig = assignedPayload.data[0];
+    console.log(`Resolved Instagram account @${ig.username || ig.id} (ID: ${ig.id}) via /me/assigned_instagram_accounts.`);
+    return ig.id;
+  }
+
+  // 2. Fallback: Classic Facebook Login via linked Facebook Page
+  const pagesUrl = new URL("https://graph.facebook.com/v21.0/me/accounts");
+  pagesUrl.searchParams.set("fields", "id,name,instagram_business_account{id,username}");
+  pagesUrl.searchParams.set("access_token", ACCESS_TOKEN);
+
+  const pagesRes = await fetch(pagesUrl);
+  const pagesPayload = await pagesRes.json();
+
+  if (!pagesRes.ok || pagesPayload.error) {
+    const msg = pagesPayload?.error?.message || assignedPayload?.error?.message || `HTTP ${pagesRes.status}`;
+    throw new Error(`Facebook Graph API error while finding Instagram account: ${msg}`);
+  }
+
+  const pages = Array.isArray(pagesPayload.data) ? pagesPayload.data : [];
+  const match = pages.find(p => p.instagram_business_account && p.instagram_business_account.id);
+  if (!match) {
+    throw new Error(
+      "Could not find an assigned or linked Instagram Business/Creator account for this token. " +
+      "Check /me/assigned_instagram_accounts with --debug or assign your Instagram account in Meta Business Portfolio."
+    );
+  }
+
+  const ig = match.instagram_business_account;
+  console.log(`Resolved Instagram account @${ig.username || ig.id} (ID: ${ig.id}) via Facebook Page "${match.name}".`);
+  return ig.id;
+}
+
+async function buildApiUrl() {
   const fields = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp";
-  const base = USER_ID
-    ? `https://graph.facebook.com/v21.0/${encodeURIComponent(USER_ID)}/media`
-    : "https://graph.instagram.com/me/media";
+  let base;
+
+  if (USER_ID) {
+    base = `https://graph.facebook.com/v21.0/${encodeURIComponent(USER_ID)}/media`;
+  } else if (ACCESS_TOKEN.startsWith("EAA")) {
+    const resolvedId = await resolveInstagramUserIdFromFacebookToken();
+    base = `https://graph.facebook.com/v21.0/${encodeURIComponent(resolvedId)}/media`;
+  } else {
+    base = "https://graph.instagram.com/me/media";
+  }
+
   const url = new URL(base);
   url.searchParams.set("fields", fields);
   url.searchParams.set("limit", String(POST_LIMIT));
@@ -75,9 +149,37 @@ async function downloadImage(imageUrl, id) {
   return { filename, relativePath: `./assets/instagram/${filename}` };
 }
 
+async function debugToken() {
+  const endpoints = [
+    ["fb /me", "https://graph.facebook.com/v21.0/me?fields=id,name"],
+    ["fb /me/permissions", "https://graph.facebook.com/v21.0/me/permissions"],
+    ["fb /me/assigned_instagram_accounts", "https://graph.facebook.com/v21.0/me/assigned_instagram_accounts?fields=id,username"],
+    ["fb /me/accounts", "https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username}"],
+    ["ig /me", "https://graph.instagram.com/v21.0/me?fields=id,username,account_type"],
+  ];
+  if (USER_ID) {
+    endpoints.push([`fb /${USER_ID}`, `https://graph.facebook.com/v21.0/${encodeURIComponent(USER_ID)}?fields=id,username`]);
+    endpoints.push([`ig /${USER_ID}`, `https://graph.instagram.com/v21.0/${encodeURIComponent(USER_ID)}?fields=id,username`]);
+  }
+  for (const [label, rawUrl] of endpoints) {
+    const u = new URL(rawUrl);
+    u.searchParams.set("access_token", ACCESS_TOKEN);
+    const res = await fetch(u);
+    const body = await res.json();
+    console.log(`\n[${label}] HTTP ${res.status}`);
+    console.log(JSON.stringify(body, null, 2));
+  }
+}
+
 async function main() {
+  if (process.argv.includes("--debug")) {
+    await debugToken();
+    return;
+  }
+
   console.log(`Fetching up to ${POST_LIMIT} Instagram posts...`);
-  const res = await fetch(buildApiUrl());
+  const apiUrl = await buildApiUrl();
+  const res = await fetch(apiUrl);
   const payload = await res.json();
 
   if (!res.ok || payload.error) {
