@@ -245,7 +245,7 @@
           <div>
             <div class="flex items-center gap-2 mb-1">
               <span class="w-4 h-px bg-wood dark:bg-wood-light" aria-hidden="true"></span>
-              <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-wood dark:text-wood-light">
+              <span id="moodboardEyebrow" class="text-[11px] font-semibold uppercase tracking-[0.14em] text-wood dark:text-wood-light">
                 Episódio 1 • Móvel Colorido
               </span>
             </div>
@@ -635,6 +635,7 @@
     let activeEditorial = "all";
     let activeKeyword = "";
     let searchQuery = "";
+    let instagramPosts = [];
 
     // Estado interno da Gaveta de Curadoria
     let drawerSearchQuery = "";
@@ -1029,12 +1030,33 @@
     }
 
     // Filtros compartilhados para o Moodboard principal
+    function getActiveMoodboardItems() {
+      if (instagramPosts.length > 0) {
+        return instagramPosts.map(post => ({
+          id: post.id,
+          title: post.title || "Curadoria no Instagram",
+          editorialId: "instagram",
+          episode: "@ashome.curadoria",
+          room: "",
+          materials: "",
+          note: post.caption || "",
+          keywords: Array.isArray(post.keywords) ? post.keywords : [],
+          image: post.image,
+          url: post.permalink || SITE_CONFIG.profile.instagramUrl,
+          mediaType: post.mediaType || "IMAGE",
+          isInstagram: true
+        }));
+      }
+      return SITE_CONFIG.curations;
+    }
+
     function getFilteredCurations() {
       const q = normalizeText(searchQuery.trim());
       const kw = normalizeText(activeKeyword);
+      const sourceItems = getActiveMoodboardItems();
 
-      return SITE_CONFIG.curations.filter(item => {
-        const matchesEditorial = activeEditorial === "all" || item.editorialId === activeEditorial;
+      return sourceItems.filter(item => {
+        const matchesEditorial = item.isInstagram || activeEditorial === "all" || item.editorialId === activeEditorial;
         const editorial = getEditorialById(item.editorialId);
 
         const searchableBlob = normalizeText([
@@ -1060,21 +1082,32 @@
       const emptyState = document.getElementById("emptyState");
       const resultsCounter = document.getElementById("resultsCounter");
       const activeFilterLabel = document.getElementById("activeFilterLabel");
+      const eyebrowEl = document.getElementById("moodboardEyebrow");
 
+      const usingInstagram = instagramPosts.length > 0;
       const items = getFilteredCurations();
 
-      if (activeEditorial !== "all") {
+      if (eyebrowEl) {
+        eyebrowEl.textContent = usingInstagram
+          ? `${SITE_CONFIG.profile.handle} • Instagram`
+          : "Episódio 1 • Móvel Colorido";
+      }
+
+      const defaultHeading = usingInstagram ? "Posts Recentes" : "Moodboard Recente";
+      if (activeEditorial !== "all" && !usingInstagram) {
         const ed = getEditorialById(activeEditorial);
-        activeFilterLabel.textContent = ed ? ed.title : "Moodboard Recente";
+        activeFilterLabel.textContent = ed ? ed.title : defaultHeading;
       } else if (activeKeyword) {
         activeFilterLabel.textContent = `Palavra-chave: ${activeKeyword}`;
       } else if (searchQuery.trim()) {
         activeFilterLabel.textContent = `Busca: “${searchQuery.trim()}”`;
       } else {
-        activeFilterLabel.textContent = "Moodboard Recente";
+        activeFilterLabel.textContent = defaultHeading;
       }
 
-      resultsCounter.textContent = `${items.length} ${items.length === 1 ? "peça" : "peças"}`;
+      const unitSingular = usingInstagram ? "post" : "peça";
+      const unitPlural = usingInstagram ? "posts" : "peças";
+      resultsCounter.textContent = `${items.length} ${items.length === 1 ? unitSingular : unitPlural}`;
 
       if (items.length === 0) {
         grid.innerHTML = "";
@@ -1084,16 +1117,25 @@
 
       emptyState.classList.add("hidden");
 
-      const drawerEnabled = Boolean(SITE_CONFIG.enableCuradoriaDrawer);
+      const drawerEnabled = Boolean(SITE_CONFIG.enableCuradoriaDrawer) && !usingInstagram;
 
       grid.innerHTML = items
         .map(item => {
           const editorial = getEditorialById(item.editorialId);
-          const editorialLabel = editorial ? editorial.title : "Curadoria";
+          const mediaBadge = item.mediaType === "VIDEO"
+            ? "Reel"
+            : item.mediaType === "CAROUSEL_ALBUM"
+              ? "Carrossel"
+              : "Instagram";
+          const editorialLabel = item.isInstagram
+            ? mediaBadge
+            : (editorial ? editorial.title : "Curadoria");
           const directUrl = item.url || getActiveGroupUrl();
           const ctaText = drawerEnabled
             ? "Ver detalhes da curadoria"
-            : (item.url ? "Ver link da peça" : "Ver link no Grupo");
+            : item.isInstagram
+              ? "Ver no Instagram"
+              : (item.url ? "Ver link da peça" : "Ver link no Grupo");
 
           const cardInnerHtml = `
                 <!-- Superfície limpa sem texto sobreposto à foto -->
@@ -1103,6 +1145,7 @@
                     alt="${escapeHtml(item.title)}"
                     loading="lazy"
                     decoding="async"
+                    fetchpriority="low"
                     class="w-full h-full object-cover"
                   />
                 </div>
@@ -1157,7 +1200,7 @@
       grid.querySelectorAll(".open-curation-btn").forEach(btn => {
         btn.addEventListener("click", e => {
           const itemId = btn.getAttribute("data-curation-id");
-          const item = SITE_CONFIG.curations.find(c => c.id === itemId);
+          const item = getActiveMoodboardItems().find(c => c.id === itemId);
           if (!item) return;
 
           const editorial = getEditorialById(item.editorialId);
@@ -1873,13 +1916,16 @@
     }
 
     // ========================================================================
-    // MODO VIP / LANDING PAGE DE ANÚNCIOS (?vip=1 ou #vip)
+    // MODO VIP / LANDING PAGE DE ANÚNCIOS (?vip=1, ?vip=2 ou #vip)
     // ========================================================================
     function renderVipPreviewStrip() {
       const container = document.getElementById("vipPreviewStrip");
       if (!container) return;
 
-      const previewItems = SITE_CONFIG.curations.slice(0, 4);
+      const usingInstagram = instagramPosts.length > 0;
+      const previewItems = (usingInstagram ? instagramPosts : SITE_CONFIG.curations).slice(0, 4);
+      const subtitleText = usingInstagram ? SITE_CONFIG.profile.handle : "Episódio 1 • Móvel Colorido";
+
       container.innerHTML = `
         <a
           id="vipPreviewGroupLink"
@@ -1894,7 +1940,7 @@
               Curadoria recente
             </span>
             <span class="text-[11px] text-espresso-muted dark:text-espresso-darkMuted">
-              Episódio 1 • Móvel Colorido
+              ${escapeHtml(subtitleText)}
             </span>
           </div>
           <div class="grid grid-cols-4 gap-2">
@@ -1906,6 +1952,8 @@
                     src="${escapeHtml(item.image)}"
                     alt="${escapeHtml(item.title)}"
                     loading="lazy"
+                    decoding="async"
+                    fetchpriority="low"
                     class="w-full h-full object-cover"
                   />
                 </div>
@@ -1944,7 +1992,6 @@
 
       renderProfileHeader();
       renderPrimaryGpWPP(true);
-      renderVipPreviewStrip();
 
       document.querySelectorAll("#profileHeader a").forEach(a => {
         a.removeAttribute("href");
@@ -1952,10 +1999,50 @@
       });
     }
 
+    // Carregamento assíncrono e de baixa prioridade dos posts do Instagram
+    // Executado somente após o botão do WhatsApp e o Pixel estarem prontos
+    async function loadInstagramPostsDeferred() {
+      try {
+        const res = await fetch("./instagram-posts.json", {
+          priority: "low",
+          cache: "default"
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.posts) && data.posts.length > 0) {
+            instagramPosts = data.posts;
+          }
+        }
+      } catch (e) {
+        // Fallback silencioso para SITE_CONFIG.curations
+      }
+
+      if (isVipLandingMode()) {
+        renderVipPreviewStrip();
+      } else if (instagramPosts.length > 0) {
+        renderMoodboard();
+      }
+    }
+
+    function scheduleLowPriorityTask(fn, fallbackDelayMs = 300) {
+      if ("requestIdleCallback" in window) {
+        window.requestIdleCallback(fn, { timeout: 1500 });
+      } else {
+        setTimeout(fn, fallbackDelayMs);
+      }
+    }
+
     // ========================================================================
-    // INICIALIZAÇÃO
+    // INICIALIZAÇÃO (Prioridade máxima: Header + Botão do WhatsApp + Pixel)
     // ========================================================================
     window.addEventListener("DOMContentLoaded", () => {
+      if (isVipLandingMode()) {
+        applyVipMode();
+        setupInteractions();
+        setupPixelTracking();
+        return;
+      }
+
       renderProfileHeader();
       renderPrimaryGpWPP(false);
       renderStorefrontLink();
@@ -1965,20 +2052,14 @@
       renderSocialFooter();
       setupInteractions();
       setupPixelTracking();
-
-      if (isVipLandingMode()) {
-        applyVipMode();
-      }
     });
 
-    // Preload silencioso da gaveta e imagens após o carregamento principal (não segura FCP nem Pixel)
+    // Tarefas secundárias após window.load (não bloqueiam FCP, botão WhatsApp nem Pixel)
     window.addEventListener("load", () => {
+      scheduleLowPriorityTask(loadInstagramPostsDeferred, 250);
+
       if (!SITE_CONFIG.enableCuradoriaDrawer || isVipLandingMode()) return;
-      if ("requestIdleCallback" in window) {
-        window.requestIdleCallback(preloadDrawerInIdle, { timeout: 1800 });
-      } else {
-        setTimeout(preloadDrawerInIdle, 900);
-      }
+      scheduleLowPriorityTask(preloadDrawerInIdle, 900);
     });
   </script>
 </body>
