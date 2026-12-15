@@ -489,6 +489,12 @@
   </div>
 
   <!-- ===================================================================== -->
+  <!-- MAPEAMENTO DE GRUPOS DO WHATSAPP (?vip=1, ?vip=2, ...)                -->
+  <!-- Edite ./groups.js para visualizar ou adicionar novos grupos           -->
+  <!-- ===================================================================== -->
+  <script src="./groups.js"></script>
+
+  <!-- ===================================================================== -->
   <!-- CONFIGURAÇÃO CENTRAL — ASHOME CURADORIA                               -->
   <!-- ===================================================================== -->
   <script>
@@ -526,7 +532,8 @@
         vipEyebrow: "PASSO FINAL • ACESSO GRATUITO",
         vipDescription: "Produtos selecionados e composições criadas pessoalmente. Sem spam, somente ofertas e produtos que eu compraria.",
         vipHelper: "Acesso direto pelo WhatsApp • Curadoria calma, sem excesso.",
-        url: "https://chat.whatsapp.com/LnWfZjvYDzX24B7n1EFX8d?s=sw&p=i&iam=2"
+        // Links dos grupos (?vip=1, ?vip=2, ...) são gerenciados em ./groups.js
+        url: (window.WHATSAPP_GROUPS && window.WHATSAPP_GROUPS.default) || "https://chat.whatsapp.com/LnWfZjvYDzX24B7n1EFX8d?s=sw&p=i&iam=2"
       },
 
       // Link discreto para a Vitrine Completa na Shopee
@@ -699,19 +706,43 @@
       });
     }
 
-    function isVipLandingMode() {
+    function getVipGroupKey() {
       const params = new URLSearchParams(window.location.search);
-      return params.has("vip") || window.location.hash === "#vip";
+      if (params.has("vip")) {
+        const val = (params.get("vip") || "").trim();
+        return val || "default";
+      }
+      const hash = window.location.hash || "";
+      if (hash === "#vip") return "default";
+      if (hash.startsWith("#vip=")) {
+        const val = hash.slice("#vip=".length).trim();
+        return val || "default";
+      }
+      return null;
+    }
+
+    function isVipLandingMode() {
+      return getVipGroupKey() !== null;
+    }
+
+    function getActiveGroupUrl() {
+      const groups = window.WHATSAPP_GROUPS || {};
+      const vipKey = getVipGroupKey();
+      if (vipKey && Object.prototype.hasOwnProperty.call(groups, vipKey) && groups[vipKey]) {
+        return groups[vipKey];
+      }
+      return groups.default || SITE_CONFIG.curadoriaGroup.url;
     }
 
     function handleGroupCtaNavigation(event, triggerBtn, sourceLabel) {
       if (event) event.preventDefault();
-      const targetUrl = SITE_CONFIG.curadoriaGroup.url;
+      const targetUrl = getActiveGroupUrl();
       const isVip = isVipLandingMode();
       const modeLabel = isVip ? "vip_landing" : (sourceLabel || "full_linktree");
 
       trackPixel("trackCustom", "join_whatsapp_group", {
         content_name: SITE_CONFIG.curadoriaGroup.title,
+        destination_url: targetUrl,
         page_mode: modeLabel
       });
 
@@ -824,7 +855,7 @@
 
           <a
             id="grupoWppBtn"
-            href="${escapeHtml(group.url)}"
+            href="${escapeHtml(getActiveGroupUrl())}"
             target="_blank"
             rel="noopener noreferrer"
             class="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-btn bg-emerald-900 hover:bg-emerald-hover text-cream-light text-sm font-semibold transition-colors"
@@ -1059,7 +1090,7 @@
         .map(item => {
           const editorial = getEditorialById(item.editorialId);
           const editorialLabel = editorial ? editorial.title : "Curadoria";
-          const directUrl = item.url || SITE_CONFIG.curadoriaGroup.url;
+          const directUrl = item.url || getActiveGroupUrl();
           const ctaText = drawerEnabled
             ? "Ver detalhes da curadoria"
             : (item.url ? "Ver link da peça" : "Ver link no Grupo");
@@ -1130,7 +1161,7 @@
           if (!item) return;
 
           const editorial = getEditorialById(item.editorialId);
-          const targetUrl = item.url || SITE_CONFIG.curadoriaGroup.url;
+          const targetUrl = item.url || getActiveGroupUrl();
           trackPixel("trackCustom", "click_collection_card", {
             content_ids: [item.id],
             content_name: item.title,
@@ -1431,7 +1462,7 @@
         <div class="space-y-2 pt-1">
           <a
             id="drawerGroupCtaBtn"
-            href="${escapeHtml(SITE_CONFIG.curadoriaGroup.url)}"
+            href="${escapeHtml(getActiveGroupUrl())}"
             target="_blank"
             rel="noopener noreferrer"
             class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-btn bg-wine hover:bg-wine-hover text-cream-light text-[13px] font-semibold transition-colors"
@@ -1852,7 +1883,7 @@
       container.innerHTML = `
         <a
           id="vipPreviewGroupLink"
-          href="${escapeHtml(SITE_CONFIG.curadoriaGroup.url)}"
+          href="${escapeHtml(getActiveGroupUrl())}"
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Ver curadoria recente no Grupo de Curadorias As Home"
