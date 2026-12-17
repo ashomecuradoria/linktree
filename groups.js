@@ -16,7 +16,7 @@
  *   2. Salve e publique. O link /?vip=3 já apontará para o novo grupo.
  */
 window.WHATSAPP_GROUPS = {
-  default: "https://chat.whatsapp.com/LnWfZjvYDzX24B7n1EFX8d?s=sw&p=i&iam=2",
+  default: "https://chat.whatsapp.com/Fl52pXYbUsn9veFHKq7Yku",
   "1": "https://chat.whatsapp.com/LnWfZjvYDzX24B7n1EFX8d?s=sw&p=i&iam=2",
   "2": "https://chat.whatsapp.com/Fl52pXYbUsn9veFHKq7Yku",
 };
